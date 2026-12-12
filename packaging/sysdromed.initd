@@ -1,0 +1,30 @@
+#!/sbin/openrc-run
+# OpenRC service for sysdromed. Install as /etc/init.d/sysdromed.
+
+description="sysdrome exec monitoring agent"
+extra_started_commands="reload"
+description_reload="Re-read the configuration and reopen the log"
+
+: "${SYSDROMED_CONFIG:=/etc/sysdrome/sysdrome.toml}"
+
+supervisor="supervise-daemon"
+command="/usr/sbin/sysdromed"
+command_args="--config ${SYSDROMED_CONFIG}"
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+	need localmount
+	after bootmisc
+}
+
+start_pre() {
+	checkpath --directory --mode 0755 /run/sysdrome /var/log/sysdrome
+	"${command}" --check-config --config "${SYSDROMED_CONFIG}" >/dev/null
+}
+
+reload() {
+	"${command}" --check-config --config "${SYSDROMED_CONFIG}" >/dev/null || return 1
+	ebegin "Reloading ${RC_SVCNAME}"
+	supervise-daemon "${RC_SVCNAME}" --signal HUP --pidfile "${pidfile}"
+	eend $?
+}

@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Everything that needs no privileges: build, lint, unit tests, and the
+  # Python tests that run the agent in --replay / --check-config mode.
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libelf-dev zlib1g-dev pkg-config \
+            linux-tools-common linux-tools-generic python3-pytest
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --workspace --locked
+      - run: cargo clippy --release --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --release --workspace --locked
+      - run: python3 -m pytest tests -q -k "replay or check_config"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysdromed
+          path: target/release/sysdromed
+
+  # System tests on the runner's own kernel, as root.
+  system:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y python3-pytest
+      - uses: actions/download-artifact@v4
+        with:
+          name: sysdromed
+          path: target/release
+      - run: chmod +x target/release/sysdromed
+      - run: uname -r && ls -l /sys/kernel/btf/vmlinux
+      - run: sudo python3 -m pytest tests -q -p no:cacheprovider
+
+  # The same tests under older and newer kernels, each in a virtme-ng VM.
+  kernel-matrix:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        kernel: [v5.15, v6.1, v6.6, v6.12]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install virtme-ng and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-kvm python3-pytest pipx
+          pipx install virtme-ng
+      - name: Allow KVM for the runner user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/download-artifact@v4
+        with:
+          name: sysdromed
+          path: target/release
+      - run: chmod +x target/release/sysdromed
+      - run: scripts/kernel-matrix.sh ${{ matrix.kernel }}

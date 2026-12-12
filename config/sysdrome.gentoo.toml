@@ -1,0 +1,38 @@
+# sysdromed configuration for a Gentoo/OpenRC desktop. Install as
+# /etc/sysdrome/sysdrome.toml; see docs/gentoo-openrc.md. Every setting is
+# documented in sysdrome.example.toml.
+mode = "normal"                    # only rule matches are reported
+report_unattributed = false        # ...and only those tied to a connection
+
+[log]
+file   = "/var/log/sysdrome/events.jsonl"
+stdout = false
+
+[ipc]
+enabled = false
+
+[bpf]
+attribution = true
+
+[whitelist]
+# An exec is ignored when the caller or one of its 16 nearest ancestors has
+# one of these names. Rules with ignore_whitelist (stdio-socket,
+# exec-fileless) are reported anyway.
+names = [
+    # interactive sessions: tty login -> bash -> sway -> alacritty -> ...
+    "login", "agetty", "alacritty",
+    # OpenRC running init scripts (boot, shutdown, rc-service)
+    "openrc", "openrc-run", "openrc-run.sh",
+    # cron: every job is `sh -c ...`
+    "crond",
+    # Portage: builds run thousands of shells and binaries from /var/tmp
+    "emerge", "sandbox",
+]
+ancestor_depth = 16
+verify_exe = false
+
+[flood]
+burst = 20
+per_second = 5.0
+
+# No [[rule]] tables: the built-in rule set stays in force.

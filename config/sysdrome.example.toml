@@ -1,0 +1,75 @@
+# sysdromed configuration. Reloaded on SIGHUP; a file that does not validate
+# is rejected as a whole and the running configuration stays in force.
+
+mode = "normal"                    # "normal": rule matches only | "paranoid": every exec
+
+# In normal mode a rule match is reported only when some connection can be
+# blamed for it: a socket on stdin/stdout/stderr, or a connection made or
+# accepted by the process or one it was forked from (the `connections` list of
+# the record is not empty). That leaves out local activity, which is where
+# nearly all false positives come from. Set to true to report every rule
+# match, attributed or not. Paranoid mode reports everything regardless.
+report_unattributed = false
+
+[log]
+file   = "/var/log/sysdrome/events.jsonl"
+stdout = false
+
+[ipc]
+# Event stream for other local daemons: a Unix socket carrying the same
+# records as the log. Read at startup only.
+enabled = false
+socket  = "/run/sysdrome/events.sock"   # mode 0660
+# group = "sysdrome"               # group allowed to connect
+queue   = 1024                     # records held per client before its oldest are dropped
+
+[bpf]
+ringbuf_bytes = 8388608            # power of two; read at startup only
+attribution   = true               # track connections so reports can name
+                                   # the one an exec came from; startup only
+
+[crash]
+# Report processes killed by a fault: a signal the kernel raised for a memory
+# or integrity violation, or one the process sent itself (abort()), that
+# nothing handled. Each `crash` record names the connections the process had,
+# so a consumer can count crashes per source. A single crash proves nothing
+# about its candidates.
+enabled  = false                   # read at startup only
+signals  = ["SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGABRT", "SIGSYS"]
+                                   # also accepted: "SIGTRAP"; startup only
+severity = "warning"               # severity of crash records
+
+[shells]
+# What rules mean by `shell = true`: a binary (or #! interpreter) with one of
+# these names, or the same file under any other name (symlink, hard link).
+paths = ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/bin/ash",
+         "/bin/ksh", "/usr/bin/fish", "/bin/busybox"]
+
+[whitelist]
+# Process names (at most 15 characters, as the kernel stores them). An exec is
+# whitelisted when the process calling exec, or one of its ancestors, has one
+# of these names. Nothing is whitelisted unless listed here.
+names = ["agetty", "login", "terminator", "alacritty", "kitty", "tmux: server"]
+ancestor_depth = 16                # 0 = look at the calling process only
+# Names can be forged. With verify_exe, a name counts only for an ancestor
+# whose executable is one of `paths`.
+verify_exe = false
+paths = ["/sbin/agetty", "/bin/login", "/usr/bin/terminator",
+         "/usr/bin/alacritty", "/usr/bin/kitty", "/usr/bin/tmux"]
+
+[flood]
+burst = 20                         # identical reports before limiting; 0 = off
+per_second = 5.0                   # sustained rate afterwards
+
+# Rules. Without any [[rule]] table the built-in set is used (shell-exec,
+# stdio-socket, service-spawns-shell, exec-from-writable, exec-fileless,
+# revshell-argv). Defining any rule here replaces that whole set.
+#
+# [[rule]]
+# id = "shell-exec"
+# severity = "warning"             # info | notice | warning | critical
+# ignore_whitelist = false         # true: report even when whitelisted
+# when = { shell = true }          # all listed conditions must hold
+#
+# Conditions: shell, stdio_socket, fileless (true/false), exe_name (names),
+# exe_path (globs), argv_regex, lineage_name (names), uid (numbers).

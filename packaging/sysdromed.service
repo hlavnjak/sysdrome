@@ -1,0 +1,36 @@
+[Unit]
+Description=sysdrome exec monitoring agent
+After=local-fs.target
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/sysdromed --config /etc/sysdrome/sysdrome.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+# /run/sysdrome for the event socket, /var/log/sysdrome for the log.
+RuntimeDirectory=sysdrome
+RuntimeDirectoryMode=0755
+LogsDirectory=sysdrome
+
+# Root, but only with what the agent uses:
+#   CAP_BPF, CAP_PERFMON  load and attach the kernel programs
+#   CAP_SYS_PTRACE        read /proc/<pid>/exe of other users (whitelist verify_exe)
+#   CAP_CHOWN             give the event socket to its group
+#   CAP_SYS_RESOURCE      raise RLIMIT_MEMLOCK on kernels older than 5.11
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_PTRACE CAP_CHOWN CAP_SYS_RESOURCE
+LimitMEMLOCK=infinity
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# Deliberately absent: PrivateNetwork, PrivateUsers, ProtectProc and
+# SystemCallFilter. The agent has to see the host's processes and sockets
+# and to call bpf(2).
+
+[Install]
+WantedBy=multi-user.target
