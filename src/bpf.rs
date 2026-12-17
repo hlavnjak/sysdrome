@@ -1,6 +1,12 @@
 //! Loading and attaching the kernel programs.
 
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
 use std::mem::MaybeUninit;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use libbpf_rs::skel::{OpenSkel, Skel, SkelBuilder};
@@ -156,4 +162,50 @@ pub fn lost_events(skel: &SysdromeSkel<'_>) -> Result<u64> {
         .filter_map(|v| v.get(..8))
         .map(|v| u64::from_ne_bytes(v.try_into().expect("8-byte slice")))
         .sum())
+}
+
+/// The identity (`s_dev`, `i_ino`) the kernel reports in an exec event for
+/// each of `paths`, symlinks followed. Paths that cannot be opened are left
+/// out.
+///
+/// The kernel is asked rather than `stat`: on overlayfs and btrfs `st_dev`
+/// is a number made up for user space, and nothing an exec event carries
+/// would ever equal it.
+pub fn file_identities(skel: &SysdromeSkel<'_>, paths: &[PathBuf]) -> Result<Vec<(u32, u64)>> {
+    // O_PATH: execute-only binaries count too, and nothing is read.
+    let files: Vec<File> = paths
+        .iter()
+        .filter_map(|p| {
+            File::options().read(true).custom_flags(libc::O_PATH | libc::O_CLOEXEC).open(p).ok()
+        })
+        .collect();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let link = skel.links.file_ident.as_ref().context("the file iterator is not attached")?;
+    let mut raw = Vec::new();
+    libbpf_rs::Iter::new(link)
+        .context("cannot open the file iterator")?
+        .read_to_end(&mut raw)
+        .context("cannot read the file iterator")?;
+
+    // Every thread of this process is listed with the same table.
+    let mut by_fd = HashMap::new();
+    for rec in raw.chunks_exact(std::mem::size_of::<types::file_ident>()) {
+        let field = |at: usize, len: usize| &rec[at..at + len];
+        let fd = u32::from_ne_bytes(field(0, 4).try_into().expect("4 bytes"));
+        let dev = u32::from_ne_bytes(field(4, 4).try_into().expect("4 bytes"));
+        let ino = u64::from_ne_bytes(field(8, 8).try_into().expect("8 bytes"));
+        by_fd.insert(fd, (dev, ino));
+    }
+    files
+        .iter()
+        .map(|f| {
+            by_fd
+                .get(&(f.as_raw_fd() as u32))
+                .copied()
+                .context("the file iterator did not list a file this process has open")
+        })
+        .collect()
 }

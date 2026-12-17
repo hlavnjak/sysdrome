@@ -28,13 +28,16 @@ fn kernel_dev(st_dev: u64) -> u32 {
 #[derive(Debug, Default)]
 pub struct ShellSet {
     names: BTreeSet<String>,
+    paths: Vec<PathBuf>,
     inodes: HashSet<(u32, u64)>,
 }
 
 impl ShellSet {
     /// Paths that do not exist on this host contribute their name only.
+    /// File identities come from `stat` here, which is all there is without
+    /// the kernel side (`--replay`); see `set_identities`.
     pub fn new(paths: &[PathBuf]) -> Result<Self> {
-        let mut set = Self::default();
+        let mut set = Self { paths: paths.to_vec(), ..Self::default() };
         for p in paths {
             let Some(name) = p.file_name() else {
                 bail!("shells.paths entry {p:?} has no file name");
@@ -45,6 +48,16 @@ impl ShellSet {
             }
         }
         Ok(set)
+    }
+
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    /// Replace the file identities with the kernel's own, in the form exec
+    /// events carry them. `stat` disagrees with those on some filesystems.
+    pub fn set_identities(&mut self, identities: impl IntoIterator<Item = (u32, u64)>) {
+        self.inodes = identities.into_iter().collect();
     }
 
     pub fn is_shell(&self, ev: &ExecEvent) -> bool {
@@ -183,6 +196,10 @@ impl RuleEngine {
         Ok(Self { shells, rules })
     }
 
+    pub fn shells_mut(&mut self) -> &mut ShellSet {
+        &mut self.shells
+    }
+
     pub fn len(&self) -> usize {
         self.rules.len()
     }
@@ -288,6 +305,14 @@ mod tests {
         assert!(shells.is_shell(&e));
         e.exe_ino += 1;
         assert!(!shells.is_shell(&e));
+
+        // The kernel's identities replace the ones from stat.
+        let mut shells = shells;
+        shells.set_identities([(7, 42)]);
+        assert!(!shells.is_shell(&e));
+        (e.exe_dev, e.exe_ino) = (7, 42);
+        assert!(shells.is_shell(&e));
+        assert_eq!(shells.paths(), [PathBuf::from("/bin/sh")]);
     }
 
     #[test]

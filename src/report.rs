@@ -19,6 +19,10 @@ use crate::whitelist::{proc_exe, Whitelist};
 
 pub use sysdrome_proto::{CrashRecord, ExecRecord, ProcRef, SuppressedRecord, RECORD_VERSION};
 
+/// Looks up the identity (`s_dev`, `i_ino`) the kernel reports for each path
+/// it can open, in the form exec events carry it.
+pub type ShellIdentifier<'a> = dyn Fn(&[PathBuf]) -> Result<Vec<(u32, u64)>> + 'a;
+
 /// A validated configuration, ready to evaluate events against.
 pub struct Policy {
     pub mode: Mode,
@@ -56,6 +60,14 @@ impl Policy {
             whitelist: Whitelist::new(&cfg.whitelist)?,
             flood: FloodControl::new(&cfg.flood)?,
         })
+    }
+
+    /// Identify the shells the way the kernel does.
+    pub fn resolve_shells(&mut self, identify: &ShellIdentifier) -> Result<()> {
+        let shells = self.engine.shells_mut();
+        let identities = identify(shells.paths())?;
+        shells.set_identities(identities);
+        Ok(())
     }
 
     pub fn rule_count(&self) -> usize {
@@ -152,6 +164,10 @@ impl Reporter {
 
     /// Swap in a new policy. Record ids and counters carry on. Call
     /// `flush` first: pending flood summaries belong to the old policy.
+    pub fn policy_mut(&mut self) -> &mut Policy {
+        &mut self.policy
+    }
+
     pub fn set_policy(&mut self, policy: Policy) {
         self.policy = policy;
         self.users.clear();

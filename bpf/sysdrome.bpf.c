@@ -430,6 +430,7 @@ int BPF_PROG(on_exit, struct task_struct *p)
 /* Keep the event type in the object's BTF so the skeleton exports it. */
 struct exec_event *unused_exec_event __attribute__((unused));
 struct crash_event *unused_crash_event __attribute__((unused));
+struct file_ident *unused_file_ident __attribute__((unused));
 
 /*
  * Runs in the exec'ing task before the old image is torn down, so comm is
@@ -560,5 +561,29 @@ int BPF_PROG(on_exec, struct task_struct *p, pid_t old_pid, struct linux_binprm 
 
 	e->flags = flags;
 	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+/*
+ * Lists the files the reading process has open, with the same identity an
+ * exec of each would be reported with. stat() cannot stand in for this: on
+ * overlayfs and btrfs it returns device numbers the kernel uses nowhere else.
+ */
+SEC("iter/task_file")
+int file_ident(struct bpf_iter__task_file *ctx)
+{
+	struct task_struct *task = ctx->task;
+	struct file *file = ctx->file;
+	struct file_ident id = {};
+
+	if (!task || !file)
+		return 0;
+	if (task->tgid != (bpf_get_current_pid_tgid() >> 32))
+		return 0;
+
+	id.fd = ctx->fd;
+	id.dev = BPF_CORE_READ(file, f_inode, i_sb, s_dev);
+	id.ino = BPF_CORE_READ(file, f_inode, i_ino);
+	bpf_seq_write(ctx->meta->seq, &id, sizeof(id));
 	return 0;
 }

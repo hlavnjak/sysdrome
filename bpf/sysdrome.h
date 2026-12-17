@@ -105,4 +105,12 @@ struct crash_event {
 	struct conn_ring conns;         /* recent connections of the lineage */
 };
 
+/* One open file of the agent itself, as the kernel identifies it: what
+ * exec_event.exe_dev and exe_ino are compared with. */
+struct file_ident {
+	__u32 fd;
+	__u32 dev;                  /* super_block.s_dev                         */
+	__u64 ino;
+};
+
 #endif /* SYSDROME_H */

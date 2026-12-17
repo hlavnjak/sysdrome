@@ -33,7 +33,7 @@ use crate::config::{Config, Mode};
 use crate::event::{CrashEvent, Event, ExecEvent};
 use crate::ipc::{IpcServer, ReportMeta};
 use crate::log::LogSink;
-use crate::report::{boot_now_ns, Policy, Reporter, RECORD_VERSION};
+use crate::report::{boot_now_ns, Policy, Reporter, ShellIdentifier, RECORD_VERSION};
 
 #[derive(Parser, Debug)]
 #[command(name = "sysdromed", version, about = "Exec monitoring agent")]
@@ -191,11 +191,14 @@ impl Pipeline {
 
     /// SIGHUP: re-read the configuration and reopen the log. A configuration
     /// that does not validate changes nothing.
-    fn reload(&mut self, cli: &Cli) {
+    fn reload(&mut self, cli: &Cli, identify: &ShellIdentifier) {
         let loaded = if cli.config.is_none() {
             Err(anyhow!("no configuration file was given, nothing to reload"))
         } else {
-            cli.load_config().and_then(|(cfg, policy)| Ok((LogSink::open(&cfg.log)?, policy)))
+            cli.load_config().and_then(|(cfg, mut policy)| {
+                policy.resolve_shells(identify).context("cannot identify the shells")?;
+                Ok((LogSink::open(&cfg.log)?, policy))
+            })
         };
         match loaded {
             Ok((sink, policy)) => {
@@ -271,6 +274,14 @@ fn run_bpf(pipeline: Pipeline, cli: &Cli, cfg: &Config) -> Result<()> {
     let (skel, features) =
         bpf::load(&mut storage, cfg.bpf.ringbuf_bytes, cfg.bpf.attribution, crash_sigmask)?;
 
+    let identify = |paths: &[PathBuf]| bpf::file_identities(&skel, paths);
+    let mut pipeline = pipeline;
+    pipeline
+        .reporter
+        .policy_mut()
+        .resolve_shells(&identify)
+        .context("cannot identify the shells")?;
+
     let pipeline = RefCell::new(pipeline);
     let mut builder = RingBufferBuilder::new();
     builder
@@ -294,7 +305,7 @@ fn run_bpf(pipeline: Pipeline, cli: &Cli, cfg: &Config) -> Result<()> {
 
     while !stop.load(Ordering::Relaxed) {
         if reload.swap(false, Ordering::Relaxed) {
-            pipeline.borrow_mut().reload(cli);
+            pipeline.borrow_mut().reload(cli, &identify);
         }
         match ring.poll(Duration::from_millis(100)) {
             Ok(()) => {}
