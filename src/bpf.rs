@@ -192,7 +192,8 @@ pub fn file_identities(skel: &SysdromeSkel<'_>, paths: &[PathBuf]) -> Result<Vec
 
     // Every thread of this process is listed with the same table.
     let mut by_fd = HashMap::new();
-    for rec in raw.chunks_exact(std::mem::size_of::<types::file_ident>()) {
+    const RECORD: usize = std::mem::size_of::<types::file_ident>();
+    for rec in raw.as_chunks::<RECORD>().0 {
         let field = |at: usize, len: usize| &rec[at..at + len];
         let fd = u32::from_ne_bytes(field(0, 4).try_into().expect("4 bytes"));
         let dev = u32::from_ne_bytes(field(4, 4).try_into().expect("4 bytes"));
