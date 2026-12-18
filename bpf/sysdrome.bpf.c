@@ -378,6 +378,11 @@ static __always_inline void report_crash(struct task_struct *p, __u32 tgid)
 	struct fault_info *found, f;
 	struct crash_event *e;
 
+	/* On older kernels (v5.15 is one) a single-threaded process that dumps
+	 * no core (it is not dumpable, say) never gets a group exit code; its
+	 * own is the same thing, and is set by the time this runs. */
+	if (!code)
+		code = BPF_CORE_READ(p, exit_code);
 	if (!crash_signal(code & 0x7f))
 		return;
 	found = bpf_map_lookup_elem(&faults, &tgid);
