@@ -57,6 +57,8 @@ def handled():
     assert caught == [signal.SIGSEGV]
 
 
+PR_SET_DUMPABLE = 4
+
 ACTIONS = {
     "segv": segv,
     "abort": os.abort,
@@ -103,7 +105,14 @@ def main():
     parser.add_argument("action", choices=sorted(ACTIONS))
     args = parser.parse_args()
 
+    # No core dump: the tests expect core_dumped to be false. The limit alone
+    # is not enough, as the kernel ignores it when core_pattern is a pipe
+    # (apport on Ubuntu, systemd-coredump); a process that is not dumpable is
+    # never dumped. Children forked for a connection inherit both.
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_DUMPABLE)")
     if args.serve:
         serve(args.action, args.before)
     else:
